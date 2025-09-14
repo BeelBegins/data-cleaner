@@ -30,6 +30,13 @@
               <input id="batch-size" type="number" value="10" class="mt-1 block w-28 rounded-md border-gray-300 shadow-sm" />
             </div>
             <button id="run-automatic-btn" class="bg-red-600 hover:bg-red-700 text-white font-bold px-4 py-2 rounded">Run Automatic</button>
+            <button id="stop-automatic-btn" class="bg-gray-600 hover:bg-gray-700 text-white font-bold px-4 py-2 rounded ml-2" style="display:none;">Stop</button>
+            <div>
+              <label for="batch-size" class="block text-sm font-medium text-gray-700">Items per Batch</label>
+              <input id="batch-size" type="number" value="10" class="mt-1 block w-28 rounded-md border-gray-300 shadow-sm" />
+            </div>
+            <button id="run-automatic-btn" class="bg-red-600 hover:bg-red-700 text-white font-bold px-4 py-2 rounded">Run Automatic</button>
+            <button id="stop-automatic-btn" class="bg-gray-600 hover:bg-gray-700 text-white font-bold px-4 py-2 rounded ml-2" style="display:none;">Stop</button>
           </div>
         </div>
 

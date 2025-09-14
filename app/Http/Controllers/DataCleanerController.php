@@ -10,8 +10,9 @@ use Illuminate\Support\Facades\Log;
 
 class DataCleanerController extends Controller
 {
-    private string $pythonExecutablePath;
-    private string $pythonScriptPath;
+    /**
+     * Stop the automatic batch process by setting a stop flag in cache
+     */
 
     public function __construct()
     {
@@ -19,6 +20,8 @@ class DataCleanerController extends Controller
         $this->pythonScriptPath     = storage_path('app/python_scripts/main_script.py');
     }
 
+    /**
+     * Main UI
     /**
      * Main UI
      */
@@ -89,6 +92,7 @@ class DataCleanerController extends Controller
             return DB::connection('sqlsrv')->table('Brand')
                 ->whereNotNull('BrandName')
                 ->where('BrandName','!=','')
+
                 ->distinct()
                 ->orderBy('BrandName','asc')
                 ->pluck('BrandName')
@@ -100,11 +104,29 @@ class DataCleanerController extends Controller
     }
 
     /**
+     * Resolve prompt CLI args (family + exact) from request or .env
+     */
+    private function promptArgsFrom(Request $request = null): array
+    {
+        $family = $request?->input('prompt_name', env('PROMPT_NAME', 'Default')) ?? env('PROMPT_NAME', 'Default');
+        $exact  = $request?->boolean('prompt_exact', filter_var(env('PROMPT_EXACT', false), FILTER_VALIDATE_BOOLEAN))
+                 ?? filter_var(env('PROMPT_EXACT', false), FILTER_VALIDATE_BOOLEAN);
+
+        $args = ['--prompt_name' => $family];
+        if ($exact) {
+            // pass as a flag (no value)
+            $args['--prompt_exact'] = true;
+        }
+        return $args;
+    }
+
+    /**
      * Interactive: get next unprocessed item (Python selects)
      */
-    public function getNextItem()
+    public function getNextItem(Request $request)
     {
-        return $this->runPythonScript('process_single');
+        $promptArgs = $this->promptArgsFrom($request);
+        return $this->runPythonScript('process_single', $promptArgs);
     }
 
     /**
@@ -112,8 +134,27 @@ class DataCleanerController extends Controller
      */
     public function runAutomatic(Request $request)
     {
-        $batch = max(1, (int) $request->input('batch_size', 10));
-        return $this->runPythonScript('process_batch', ['--batch_size' => $batch]);
+    $batch = max(1, (int) $request->input('batch_size', 10));
+    $promptArgs = $this->promptArgsFrom($request) + ['--batch_size' => $batch];
+
+    // Clear stop flag before starting
+   
+
+    // If your batch process is a loop, check for stop flag in each iteration.
+    // If not, pass a flag to Python and let it check for stop (advanced).
+    // Here, we show a simple example for a PHP-side loop:
+    //
+    // for ($i = 0; $i < $batch; $i++) {
+    //     if (\Cache::get('batch_stop_requested')) {
+    //         return response()->json(['stopped' => true, 'processed_count' => $i]);
+    //     }
+    //     // ...process item...
+    // }
+    //
+    // But since you call a Python script, you may want to pass a flag or let Python check for a file/flag.
+
+    // For now, just call the script as before:
+    return $this->runPythonScript('process_batch', $promptArgs);
     }
 
     /**
@@ -139,14 +180,15 @@ class DataCleanerController extends Controller
         );
 
         // always log to TrainingData (fine-tuning trail)
-        $status = $isApproved ? 'APPROVED' : 'CORRECTED';
-        $this->runPythonScript('save_training_event', [
+        $status     = $isApproved ? 'APPROVED' : 'CORRECTED';
+        $promptArgs = $this->promptArgsFrom($request) + [
             '--item_code'     => $itemCode,
             '--original_desc' => $originalDescription,
             '--initial_json'  => json_encode($initialAiResponse, JSON_UNESCAPED_UNICODE),
             '--user_json'     => json_encode($correctedData, JSON_UNESCAPED_UNICODE),
             '--status'        => $status,
-        ]);
+        ];
+        $this->runPythonScript('save_training_event', $promptArgs);
 
         return response()->json(['status' => 'success']);
     }
@@ -163,13 +205,14 @@ class DataCleanerController extends Controller
             return response()->json(['error' => 'Missing itemCode'], 422);
         }
 
-        $this->runPythonScript('save_training_event', [
+        $promptArgs = $this->promptArgsFrom($request) + [
             '--item_code'     => $itemCode,
             '--original_desc' => $originalDescription,
             '--initial_json'  => json_encode((object)[], JSON_UNESCAPED_UNICODE),
             '--user_json'     => json_encode(['CleanedBy' => 'SKIPPED'], JSON_UNESCAPED_UNICODE),
             '--status'        => 'SKIPPED',
-        ]);
+        ];
+        $this->runPythonScript('save_training_event', $promptArgs);
 
         return response()->json(['status' => 'skipped']);
     }
@@ -331,10 +374,13 @@ class DataCleanerController extends Controller
         }
     }
 
+    /**
+     * Pass DB + AI provider settings into Python
+     */
     private function getScriptEnvironmentVariables(): array
     {
-        $dbHost = config('database.connections.sqlsrv.host');
-        $dbPort = config('database.connections.sqlsrv.port');
+        $dbHost   = config('database.connections.sqlsrv.host');
+        $dbPort   = config('database.connections.sqlsrv.port');
         $dbServer = $dbPort ? "{$dbHost},{$dbPort}" : $dbHost;
 
         return [
@@ -342,16 +388,35 @@ class DataCleanerController extends Controller
             'DB_DATABASE'    => config('database.connections.sqlsrv.database'),
             'DB_USERNAME'    => config('database.connections.sqlsrv.username'),
             'DB_PASSWORD'    => config('database.connections.sqlsrv.password'),
+
+            // Provider switch + models/keys (Python script reads these)
+            'AI_PROVIDER'    => env('AI_PROVIDER', 'openai'),
             'OPENAI_API_KEY' => env('OPENAI_API_KEY'),
+            'OPENAI_MODEL'   => env('OPENAI_MODEL', 'gpt-4o-mini'),
+            'GOOGLE_API_KEY' => env('GOOGLE_API_KEY'),
+            'GEMINI_MODEL'   => env('GEMINI_MODEL', 'gemini-1.5-flash'),
+
+            // Default prompt family for Python (overridable by request via CLI args)
+            'PROMPT_NAME'    => env('PROMPT_NAME', 'Default'),
+            'PROMPT_EXACT'   => env('PROMPT_EXACT', false) ? '1' : '',
         ];
     }
 
+    /**
+     * Run Python with support for switch/flag args
+     * - If a value is boolean TRUE, it will be passed as a flag (no value).
+     * - Otherwise it's passed as "--key value".
+     */
     private function runPythonScript(string $action, array $args = [])
     {
         $command = [$this->pythonExecutablePath, $this->pythonScriptPath, $action];
         foreach ($args as $k => $v) {
-            $command[] = $k;
-            $command[] = (string)$v;
+            if ($v === true) {
+                $command[] = $k; // flag only (e.g., --prompt_exact)
+            } else {
+                $command[] = $k;
+                $command[] = (string)$v;
+            }
         }
 
         $process = new Process($command, null, $this->getScriptEnvironmentVariables());
@@ -364,9 +429,8 @@ class DataCleanerController extends Controller
 
             $decoded = json_decode($out, true);
             if (json_last_error() === JSON_ERROR_NONE) {
-                // Attach stderr into response for UI log
                 if (is_array($decoded)) {
-                    $decoded['log'] = $err;
+                    $decoded['log'] = $err; // Attach stderr (Python log) for UI
                 }
                 return response()->json($decoded);
             }
@@ -378,4 +442,5 @@ class DataCleanerController extends Controller
             return response()->json(['error'=>'Python failed','details'=>$err], 500);
         }
     }
+    
 }

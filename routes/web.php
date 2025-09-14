@@ -35,5 +35,5 @@ Route::get('/healthz', fn () => response()->json(['ok' => true, 'ts' => now()->t
 // live log poll
 Route::get('/app-log', [DataCleanerController::class,'appLog'])->name('cleaner.log');
 Route::get('/prompt-versions', [DataCleanerController::class, 'listPrompts'])->name('cleaner.prompts.list');
-Route::get('/prompt-version', [DataCleanerController::class, 'listPrompts'])->name('cleaner.prompts.list');
+Route::get('/prompt-versiongit', [DataCleanerController::class, 'listPrompts'])->name('cleaner.prompts.list');
 //atif test route
