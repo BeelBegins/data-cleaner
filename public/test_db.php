@@ -14,7 +14,7 @@ header('Content-Type: text/plain; charset=utf-8');
 $serverName = "sto,8070";
 $database   = "ConsolidatedDB";
 $username   = "sa";
-$password   = "Ipos9898";
+$password   = getenv('DB_PASSWORD') ?: '';
 // ---------------------------------------------------
 
 $connectionOptions = [
